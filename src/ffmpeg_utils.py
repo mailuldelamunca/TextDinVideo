@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,8 +22,21 @@ class VideoInfo:
     has_audio: bool
 
 
+def _bundled_ffmpeg_dir() -> Path | None:
+    """In executabil, ffmpeg.exe / ffprobe.exe sunt livrate in _internal/ffmpeg."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        d = Path(meipass) / "ffmpeg"
+        if (d / "ffmpeg.exe").is_file():
+            return d
+    return None
+
+
 def ensure_ffmpeg() -> tuple[str, str]:
-    """Verifica prezenta ffmpeg si ffprobe in PATH."""
+    """Gaseste ffmpeg si ffprobe (intai cele incluse in executabil, apoi in PATH)."""
+    bundled = _bundled_ffmpeg_dir()
+    if bundled is not None:
+        return str(bundled / "ffmpeg.exe"), str(bundled / "ffprobe.exe")
     ffmpeg_bin = shutil.which("ffmpeg")
     ffprobe_bin = shutil.which("ffprobe")
     if not ffmpeg_bin:

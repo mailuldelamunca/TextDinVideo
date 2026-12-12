@@ -31,6 +31,38 @@ models/
 *.vtt
 exports/
 
+# Release archives (se urca in GitHub Releases, nu in depozit)
+release/
+*.zip
+*.7z
+*.7z.[0-9][0-9][0-9]
+*.zip.[0-9][0-9][0-9]
+
+# Date sensibile / secrete
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+cookies.txt
+*cookies*.txt
+secrets.*
+.claude/settings.local.json
+
+# Loguri si iesiri temporare
+*.log
+build_output.txt
+smoke_out.txt
+
+# Varianta Kilo - depozit git separat, nu face parte din acest proiect
+Kilo/
+
+# PyInstaller: TextDinVideo.spec e scris manual si NECESAR pentru build_exe.ps1,
+# deci ramane in depozit. Se ignora doar fisierele .spec generate automat.
+*.spec
+!TextDinVideo.spec
+
 # OS / IDE
 .DS_Store
 Thumbs.db

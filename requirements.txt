@@ -7,3 +7,9 @@ opencv-python-headless>=4.10.0
 nvidia-cublas-cu12>=12.0
 nvidia-cudnn-cu12>=9.0
 requests>=2.31.0
+yt-dlp[default,curl-cffi]>=2026.12.6
+deno>=2.0
+# OCR pe GPU (EasyOCR): PyTorch cu CUDA, instalat separat:
+#   pip install torch==2.14.1 torchvision --index-url https://download.pytorch.org/whl/cu130
+# Construire executabil:
+pyinstaller>=6.10

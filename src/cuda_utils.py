@@ -26,6 +26,10 @@ def configure_cuda_dll_paths() -> bool:
     candidate_roots = [
         Path(sys.prefix) / "Lib" / "site-packages" / "nvidia",
     ]
+    # Executabil PyInstaller (folder): pachetele sunt in _internal (sys._MEIPASS)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        candidate_roots.insert(0, Path(meipass) / "nvidia")
 
     dll_dirs: list[Path] = []
     for root in candidate_roots:

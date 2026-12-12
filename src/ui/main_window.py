@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..downloader import DownloadCancelled, download_video, is_url
 from ..exporter import TextVariant, build_txt, export_segments, format_srt_timestamp
 from ..ffmpeg_utils import get_video_info
 from ..models import (
@@ -180,6 +182,40 @@ class ExtractionWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class DownloadWorker(QThread):
+    progress = Signal(int, str)
+    log_message = Signal(str)
+    finished_path = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, url: str, cookies_browser: str | None = None) -> None:
+        super().__init__()
+        self.url = url
+        self.cookies_browser = cookies_browser
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        try:
+            path = download_video(
+                self.url,
+                cookies_browser=self.cookies_browser,
+                progress_cb=lambda pct, msg: self.progress.emit(pct, msg),
+                log_cb=lambda msg: self.log_message.emit(msg),
+                is_cancelled=lambda: self._cancelled,
+            )
+            self.finished_path.emit(path)
+        except DownloadCancelled as exc:
+            self.failed.emit(str(exc))
+        except Exception as exc:
+            msg = str(exc)
+            # yt-dlp pune coduri de culoare ANSI in mesajele de eroare
+            msg = msg.replace("\x1b[0;31m", "").replace("\x1b[0m", "")
+            self.failed.emit(f"Descarcarea din link a esuat:\n{msg}")
+
+
 class TranslationWorker(QThread):
     progress = Signal(int, str)
     log_message = Signal(str)
@@ -229,6 +265,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self._video_path: str | None = None
+        self._loaded_url: str | None = None
         self._result: ExtractionResult | None = None
         self._worker: QThread | None = None
         self._updating_table = False
@@ -245,16 +282,50 @@ class MainWindow(QMainWindow):
         root.setSpacing(10)
 
         # --- Bara superioara selectie video ---
-        file_group = QGroupBox("1. Fisier Video (poti trage fisierul aici - Drag & Drop)")
-        file_layout = QHBoxLayout(file_group)
+        file_group = QGroupBox(
+            "1. Video: fisier de pe calculator (Drag & Drop) sau link YouTube / Vimeo / alte platforme"
+        )
+        file_vbox = QVBoxLayout(file_group)
 
+        file_layout = QHBoxLayout()
         self.video_label = QLabel("Niciun video selectat.")
         self.video_label.setStyleSheet("color: #cbd5e1;")
         self.browse_btn = QPushButton("Alege Video...")
         self.browse_btn.clicked.connect(self._browse_video)
-
         file_layout.addWidget(self.video_label, stretch=1)
         file_layout.addWidget(self.browse_btn)
+        file_vbox.addLayout(file_layout)
+
+        url_layout = QHBoxLayout()
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText(
+            "Lipeste aici un link video (https://www.youtube.com/watch?v=..., https://vimeo.com/...)"
+        )
+        self.url_edit.returnPressed.connect(lambda: self._download_from_url(auto_start=False))
+        self.download_btn = QPushButton("Descarca din link")
+        self.download_btn.setToolTip(
+            "Descarca videoclipul (maxim 1080p) in folderul Videos\\TextDinVideo si il incarca. "
+            "Daca apesi direct 'Porneste Extragerea', se descarca si apoi porneste automat."
+        )
+        self.download_btn.clicked.connect(lambda: self._download_from_url(auto_start=False))
+        self.cookies_combo = QComboBox()
+        self.cookies_combo.addItem("Cont din browser: niciunul", "none")
+        for key, label in (
+            ("firefox", "Firefox"),
+            ("edge", "Edge"),
+            ("chrome", "Chrome"),
+            ("brave", "Brave"),
+            ("opera", "Opera"),
+        ):
+            self.cookies_combo.addItem(f"Cont din browser: {label}", key)
+        self.cookies_combo.setToolTip(
+            "Pentru Vimeo si clipuri private: foloseste contul in care esti deja logat in acel browser."
+        )
+        url_layout.addWidget(QLabel("Link:"))
+        url_layout.addWidget(self.url_edit, stretch=1)
+        url_layout.addWidget(self.cookies_combo)
+        url_layout.addWidget(self.download_btn)
+        file_vbox.addLayout(url_layout)
         root.addWidget(file_group)
 
         # --- Splitter principal: Stanga (Optiuni) | Dreapta (Rezultate) ---
@@ -490,17 +561,32 @@ class MainWindow(QMainWindow):
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
-                if Path(url.toLocalFile()).suffix.lower() in VIDEO_EXTENSIONS:
+                if url.isLocalFile():
+                    if Path(url.toLocalFile()).suffix.lower() in VIDEO_EXTENSIONS:
+                        event.acceptProposedAction()
+                        return
+                elif url.scheme() in ("http", "https"):
                     event.acceptProposedAction()
                     return
+        if event.mimeData().hasText() and is_url(event.mimeData().text()):
+            event.acceptProposedAction()
+            return
         event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
         for url in event.mimeData().urls():
-            local = url.toLocalFile()
-            if Path(local).suffix.lower() in VIDEO_EXTENSIONS:
-                self._load_video(local)
-                break
+            if url.isLocalFile():
+                local = url.toLocalFile()
+                if Path(local).suffix.lower() in VIDEO_EXTENSIONS:
+                    self.url_edit.clear()
+                    self._load_video(local)
+                    return
+            elif url.scheme() in ("http", "https"):
+                # Link tras din browser: il punem in campul Link
+                self.url_edit.setText(url.toString())
+                return
+        if event.mimeData().hasText() and is_url(event.mimeData().text()):
+            self.url_edit.setText(event.mimeData().text().strip())
 
     def _browse_video(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -510,6 +596,7 @@ class MainWindow(QMainWindow):
             "Fisiere Video (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.ts);;Toate fisierele (*.*)",
         )
         if path:
+            self.url_edit.clear()
             self._load_video(path)
 
     def _load_video(self, path: str) -> None:
@@ -561,6 +648,9 @@ class MainWindow(QMainWindow):
     def _set_running(self, running: bool) -> None:
         self.start_btn.setEnabled(not running)
         self.browse_btn.setEnabled(not running)
+        self.download_btn.setEnabled(not running)
+        self.url_edit.setEnabled(not running)
+        self.cookies_combo.setEnabled(not running)
         self.cancel_btn.setEnabled(running)
         has_segs = bool(self._result and self._result.segments)
         self.translate_now_btn.setEnabled((not running) and has_segs)
@@ -569,9 +659,55 @@ class MainWindow(QMainWindow):
         self.export_vtt_btn.setEnabled((not running) and has_segs)
         self.export_txt_btn.setEnabled((not running) and has_segs)
 
+    def _download_from_url(self, auto_start: bool) -> None:
+        url = self.url_edit.text().strip()
+        if not is_url(url):
+            QMessageBox.warning(
+                self,
+                "Link invalid",
+                "Lipeste un link complet care incepe cu http:// sau https://",
+            )
+            return
+        if self._worker is not None:
+            return
+
+        self.progress_bar.setValue(0)
+        self.status_label.setText("Descarcare video din link...")
+        self._append_log("=== Descarcare video din link ===")
+
+        worker = DownloadWorker(url, cookies_browser=self.cookies_combo.currentData())
+        worker.progress.connect(self._on_progress)
+        worker.log_message.connect(self._append_log)
+        worker.finished_path.connect(
+            lambda path, u=url: self._on_download_finished(path, u, auto_start)
+        )
+        worker.failed.connect(self._on_worker_failed)
+
+        self._worker = worker
+        self._set_running(True)
+        worker.start()
+
+    def _on_download_finished(self, path: str, url: str, auto_start: bool) -> None:
+        self._worker = None
+        self._set_running(False)
+        self._loaded_url = url
+        self._load_video(path)
+        self.status_label.setText(f"Video descarcat: {Path(path).name}")
+        if auto_start and self._video_path == path:
+            self._start_extraction()
+
     def _start_extraction(self) -> None:
+        url = self.url_edit.text().strip()
+        if is_url(url) and url != self._loaded_url:
+            # Link nou lipit: intai il descarcam, apoi pornim automat extragerea
+            self._download_from_url(auto_start=True)
+            return
         if not self._video_path:
-            QMessageBox.warning(self, "Lipseste video", "Selecteaza mai intai un fisier video.")
+            QMessageBox.warning(
+                self,
+                "Lipseste video",
+                "Selecteaza un fisier video sau lipeste un link video.",
+            )
             return
 
         config = self._build_config()

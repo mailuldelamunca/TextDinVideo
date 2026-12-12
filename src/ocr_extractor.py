@@ -57,6 +57,21 @@ def _text_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a.lower(), b.lower()).ratio()
 
 
+def _use_certifi_for_downloads() -> None:
+    """EasyOCR descarca modelele (prima data) prin urllib, care verifica SSL cu
+    certificatele Windows. Pe unele sisteme lantul github.com nu se valideaza
+    acolo, iar descarcarea pica cu CERTIFICATE_VERIFY_FAILED. Folosim pachetul
+    de certificate certifi (acelasi pe care il folosesc requests / Hugging Face)."""
+    import ssl
+
+    try:
+        import certifi
+    except ImportError:
+        return
+    cafile = certifi.where()
+    ssl._create_default_https_context = lambda: ssl.create_default_context(cafile=cafile)
+
+
 def _create_ocr_reader(config: ExtractionConfig, log: LogCallback) -> tuple[str, Any]:
     engine = config.ocr_engine
     if engine == "rapidocr":
@@ -78,6 +93,7 @@ def _create_ocr_reader(config: ExtractionConfig, log: LogCallback) -> tuple[str,
             use_gpu = False
 
     log(f"Initializare motor OCR local: EasyOCR (limbi={langs}, GPU={use_gpu})...")
+    _use_certifi_for_downloads()
     import easyocr
 
     reader = easyocr.Reader(langs, gpu=use_gpu, verbose=False)

@@ -50,6 +50,16 @@ Aplicația desktop **TextDinVideo** este implementată complet, testată end-to-
 
 ---
 
+## 4.6. Actualizare 2026-12-12 — reparare + link-uri + executabil GPU
+
+- **Defectul „eroare la procesare”:** EasyOCR nu avea modelele pe disc (`~/.EasyOCR/model` gol) și nu le putea descărca: verificarea SSL a lui `urllib` (certificatele Windows) pică pentru github.com. Reparat în `src/ocr_extractor.py` (descărcarea folosește certificatele `certifi`). Audio + traducere nu erau afectate.
+- **OCR pe GPU:** PyTorch era varianta CPU. Instalat `torch 2.14.1+cu130` + `torchvision 0.29.1+cu130`.
+- **Link-uri video (YouTube, Vimeo, alte platforme):** `src/downloader.py` (yt-dlp + deno + curl_cffi), câmp „Link” în interfață. Vimeo cere cont: opțiunea „Cont din browser”. Fișierele se salvează în `Videos\TextDinVideo`.
+- **Executabil:** `.\build_exe.ps1` → `dist\TextDinVideo\TextDinVideo.exe` (folder ~5,9 GB, iconița `assets/app.ico`), include ffmpeg, deno, DLL-urile NVIDIA (Whisper pe GPU) și PyTorch CUDA (OCR pe GPU).
+- **Autotest executabil:** `TextDinVideo.exe --selftest <video_sau_link> <raport.txt>`.
+
+---
+
 ## 5. Următorii pași posibili (opțional)
 
 - Adăugare suport pentru procesare în lot (batch pentru un folder întreg de videoclipuri).
